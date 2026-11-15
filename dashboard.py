@@ -196,6 +196,8 @@ def component_log_files(state):
                     continue
                 label = (str(path.relative_to(folder)) if folder and path.is_relative_to(folder)
                          else str(Path(root.name) / path.relative_to(root)))
+                if path.name == 'cone_recorder.log':
+                    label = '锥桶记录器 / ' + label
                 files[label] = str(path.absolute())
         except OSError:
             # A pending run may be moved while the UI is refreshing.

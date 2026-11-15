@@ -146,11 +146,11 @@ def manual_record_occupancy(options):
             command = (entry / 'cmdline').read_bytes().split(b'\0')[0].decode()
         except (OSError, UnicodeError):
             continue
-        if Path(command).name in ('controller_node', 'can_interface_node', 'mission_manager_node', 'zlg_can_bridge'):
+        if Path(command).name in ('controller_node', 'can_interface_node', 'mission_manager_node'):
             blocked.append(f'{entry.name}:{Path(command).name}')
     if blocked:
-        raise RuntimeError('人工驾驶记录启动前须停止已有驾驶链路/CAN桥：' + ', '.join(blocked))
-    return '未发现已有驾驶链路或CAN桥；本次将独占启动只收桥'
+        raise RuntimeError('人工驾驶记录启动前须停止已有驾驶链路：' + ', '.join(blocked))
+    return '未发现已有驾驶链路；旧CAN桥由根入口终止，再独占启动只收桥'
 
 
 def can_occupancy(options):
@@ -173,14 +173,10 @@ def can_occupancy(options):
             elif argument.startswith('--iface='):
                 iface = argument.split('=', 1)[1]
         if iface == selected:
-            if '--receive-only' in args:
-                raise RuntimeError('正常/台架模式不能复用只收CAN桥；请先停止该桥')
             matches.append(pid)
     # This intentionally follows can_bridge_pid/check_prerequisites in the old script.
-    if 'manual-record' in options and all_pids:
-        raise RuntimeError('人工驾驶记录禁止复用外部CAN桥；请先停止已有桥')
     if len(matches) == 1 and len(all_pids) == 1:
-        return f'外部桥 PID={matches[0]}，接口={selected}；启动时验证并复用，退出 FSD 时保留'
+        return f'旧桥 PID={matches[0]}，接口={selected}；启动时终止并重新初始化，退出时清理本次新桥'
     if all_pids:
         raise RuntimeError(f'已有 ZLG 桥使用其他接口或存在重复实例；CAN_IFACE={selected}，PID={all_pids}')
     return f'未发现旧桥；启动时初始化 {selected} 并验证 vcan/UP 和设备就绪日志'
@@ -201,6 +197,22 @@ def supervisor(options):
     return '原全栈启动器未运行（记录 PID 已失效）'
 
 
+def cone_recorder(options):
+    if 'brake-bench' in options or 'build-only' in options:
+        return '跳过：台架/仅构建不启动锥桶记录器'
+    script = ROOT / 'tools/record_cones.py'
+    overlay = ROOT / 'WUTA-FSD/ros2_ws/install/setup.bash'
+    if not script.is_file():
+        return '警告：缺少锥桶记录器：' + str(script)
+    if not overlay.is_file():
+        return '警告：FSD尚未构建，锥桶消息依赖待启动阶段核对'
+    try:
+        return run(['bash', '-c', 'source /opt/ros/humble/setup.bash && source "$1" && exec /usr/bin/python3 "$2" --check-dependencies',
+                    'cone-check', str(overlay), str(script)]).strip()
+    except Exception as exc:
+        return '警告：锥桶记录依赖不可用（不影响驾驶门控）：' + str(exc)
+
+
 def observer(options):
     if 'sensor-only' in options:
         return 'sensor-only 按原脚本不启动只读任务监控'
@@ -211,5 +223,5 @@ def observer(options):
 
 CHECKS = {'模块配置': configuration, 'ROS与部署': dependencies, '华测串口': serial,
           'M1网络': lidar, 'CAN硬件': can, '外参与TF': calibration,
-          'RViz部署与桌面': visualization, '工作空间产物': build_artifacts,
+          '锥桶记录依赖': cone_recorder, 'RViz部署与桌面': visualization, '工作空间产物': build_artifacts,
           '人工记录占用': manual_record_occupancy, 'CAN桥占用': can_occupancy, '原启动器单实例': supervisor, '只读任务监控文件': observer}

@@ -118,10 +118,72 @@ def test_existing_supervisor_blocks_a_second_stack(tmp_path):
         assert '已失效' in checks.supervisor({})
 
 
-def test_external_can_bridge_status_survives_fsd_shutdown():
+def test_legacy_external_can_bridge_status_survives_fsd_shutdown():
     progress = RuntimeChecks({})
     progress.consume('[成功] 已复用外部 CAN 桥：can0（PID=123）')
     assert progress.rows['can_ready']['ok'] is True
     assert progress.rows['process:zlg_can']['status'] == '复用外部进程'
     progress.stopped(0)
     assert progress.rows['process:zlg_can']['status'] == '外部桥未清理'
+
+
+def test_reinitialized_can_bridge_is_owned_by_this_run():
+    progress = RuntimeChecks({})
+    progress.consume('[成功] 旧 CAN 桥已退出；本次重新打开 USB 设备和通道')
+    assert progress.rows['can_ready']['ok'] is None
+    progress.consume('[成功] ZLG CAN 硬件桥：进程已启动（PID=456）；日志：/tmp/new.log')
+    progress.consume('[成功] CAN 盒已重新打开并初始化：can0；USB身份和驱动初始化通过')
+    assert progress.rows['can_ready']['ok'] is True
+    progress.stopped(0)
+    assert progress.rows['process:zlg_can']['status'] == '已停止'
+
+
+def test_cone_recorder_ui_uses_real_written_counters_and_detects_exit(tmp_path):
+    import json
+    import time
+    import os
+    from processes import identity
+    from dashboard import component_log_files
+    folder = tmp_path/'perception/cones'; folder.mkdir(parents=True)
+    path = folder/'summary.json'
+    now = str(time.time_ns())
+    data = dict(state='running', error='', process=identity(os.getpid()), updated_at=time.time(), streams={
+        'fused': dict(topic='/fused', received=0, written=0, dropped=0, failed=0, empty=0,
+                      last_receive_ns=None, last_write_ns=None, last_count=None, error='', file=None)})
+    progress = RuntimeChecks({})
+    def refresh():
+        path.write_text(json.dumps(data)); progress.refresh_cone_recorder(tmp_path, active=True)
+        return progress.rows['cone_recorder']
+    assert refresh()['status'] == '等待数据'
+    item = data['streams']['fused']
+    item.update(received=1, last_receive_ns=now, last_count=0, empty=1)
+    assert refresh()['ok'] is None  # A callback is not proof of a disk write.
+    item.update(written=1, last_write_ns=now)
+    assert refresh()['status'] == '正在记录'
+    assert '收到空帧' in refresh()['detail']
+    item['last_receive_ns'] = str(time.time_ns() - 5*10**9)
+    assert refresh()['status'] == '数据超时'
+    data['process']['start'] = '0'
+    assert refresh()['status'] == '记录异常'
+    data['state'] = 'closed'
+    assert refresh()['status'] == '已结束'
+    item['dropped'] = 1
+    assert refresh()['status'] == '记录异常'
+    assert RuntimeChecks({'brake-bench': True}).rows['cone_recorder']['status'] == '跳过'
+    assert RuntimeChecks({'build-only': True}).rows['cone_recorder']['status'] == '跳过'
+    assert RuntimeChecks({'sensor-only': True}).rows['cone_recorder']['status'] != '跳过'
+    log = tmp_path/'fsd_modules/perception/cone_recorder.log'; log.parent.mkdir(parents=True); log.touch()
+    assert any(label.startswith('锥桶记录器 / ') for label, _ in component_log_files({'log_dir': str(tmp_path)}))
+
+
+def test_cone_dependencies_are_optional_and_do_not_import_ros_in_manager(tmp_path):
+    with patch.object(checks, 'ROOT', tmp_path):
+        assert checks.cone_recorder({'brake-bench': True}).startswith('跳过')
+        assert checks.cone_recorder({}).startswith('警告')
+        script = tmp_path/'tools/record_cones.py'; script.parent.mkdir(); script.touch()
+        overlay = tmp_path/'WUTA-FSD/ros2_ws/install/setup.bash'; overlay.parent.mkdir(parents=True); overlay.touch()
+        with patch.object(checks, 'run', return_value='imports ok') as command:
+            assert checks.cone_recorder({}) == 'imports ok'
+            assert '--check-dependencies' in command.call_args[0][0][2]
+        with patch.object(checks, 'run', side_effect=RuntimeError('missing ConeMap')):
+            assert 'missing ConeMap' in checks.cone_recorder({})

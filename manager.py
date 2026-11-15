@@ -114,6 +114,7 @@ class Manager:
             append_manager_event(self.log_path, line + '\n', level, source_time_ns)
 
     def publish(self):
+        self.runtime_checks.refresh_cone_recorder(self.log_dir, active=self.run_log is not None)
         state = {'manager': identity(os.getpid()), 'phase': self.phase,
                               'log': str(self.log_path), 'log_dir': self.log_dir,
                               'log_events': str(self.log_path.with_name('manager.events.jsonl')),

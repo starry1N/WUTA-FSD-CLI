@@ -92,6 +92,8 @@ LIDAR_TOPIC=/lidar
 IMAGE_TOPIC=/image
 FUSION_TOPIC=/fusion
 INS_TOPIC=/ins
+start_cone_recorder() { :; }
+DISABLE_INS=0
 start_group() { printf '%s\n' "$*"; }
 wait_topic() { :; }
 report_ok() { :; }

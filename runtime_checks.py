@@ -2,6 +2,9 @@
 from collections import OrderedDict
 from pathlib import Path
 import re
+import json
+import time
+from processes import matches
 
 SOURCE = Path(__file__).resolve().parents[1] / 'start_full_fsd.sh'
 PROCESS_NAMES = ('zlg_can', 'chcnav', 'map_to_odom', 'base_to_zed', 'perception_drivers', 'perception', 'ekf',
@@ -21,6 +24,7 @@ class RuntimeChecks:
         self.rows = OrderedDict()
         self.options = options
         self.begun = False
+        self.cone_recorder_error = ''
         self.add('sudo', '权限', 'sudo 认证')
         for key in BUILDS:
             self.add('build:' + key, '构建', key)
@@ -30,6 +34,7 @@ class RuntimeChecks:
         self.add('gnss', '任务门控', 'GNSS 任务门控')
         for name, label in self.labels.items():
             self.add('process:' + name, '进程', label)
+        self.add('cone_recorder', '记录', '锥桶信息记录')
         self.add('observer', '监控', '只读任务监控启动')
         for topic in TOPICS:
             self.add('topic:' + topic, '数据', topic)
@@ -49,6 +54,7 @@ class RuntimeChecks:
             self.skip('process:controller', '人工驾驶记录不启动控制器；CAN桥和接口均只收不发')
             self.skip('gnss', '人工驾驶记录无需发车门控；真实GNSS诊断继续记录')
         if 'brake-bench' in options:
+            self.skip('cone_recorder', '台架模式不启动感知及锥桶记录')
             for name in set(PROCESS_NAMES) - {'zlg_can', 'controller', 'can_interface', 'mission_manager'}:
                 self.skip('process:' + name, '制动台架不启动此模块')
             for topic in TOPICS:
@@ -83,7 +89,66 @@ class RuntimeChecks:
     def skip(self, key, reason):
         self.rows[key].update(status='跳过', detail=reason, ok=None)
 
+    def refresh_cone_recorder(self, log_dir, active=False):
+        if self.rows['cone_recorder']['status'] == '跳过' or not log_dir:
+            return
+        path = Path(log_dir) / 'perception/cones/summary.json'
+        try:
+            data = json.loads(path.read_text())
+            if not isinstance(data.get('streams'), dict):
+                raise ValueError('summary缺少streams')
+            age = max(0., time.time() - data['updated_at'])
+            finished = data['state'] == 'closed'
+            dead = not finished and not matches(data['process'])
+            labels = {'camera': '相机', 'camera_3d': '相机三维', 'lidar': '雷达', 'fused': '融合', 'map': '地图'}
+            details, states = [], []
+            now_ns = time.time_ns()
+            for key, item in data['streams'].items():
+                received, written = item['received'], item['written']
+                receive_age = ((now_ns - int(item['last_receive_ns'])) / 1e9) if item['last_receive_ns'] else None
+                if item['error'] or item['dropped'] or item['failed']:
+                    status = '记录异常'
+                elif finished:
+                    status = '已结束'
+                elif receive_age is None:
+                    status = '等待数据'
+                elif receive_age > 3:
+                    status = '数据超时'
+                elif not written:
+                    status = '等待写入'
+                elif item['last_count'] == 0:
+                    status = '收到空帧'
+                else:
+                    status = '正在记录'
+                states.append(status)
+                details.append(f"{labels.get(key, key)} [{status}] {item['topic']}\n"
+                               f"接收={received} 写入={written} 丢弃={item['dropped']} 失败={item['failed']} 空帧={item['empty']}\n"
+                               f"末次接收(ns)={item['last_receive_ns']} 末次写入(ns)={item['last_write_ns']}\n"
+                               f"文件={item['file']} 错误={item['error'] or '无'}")
+            if data['state'] == 'error' or dead or age > 3 and not finished:
+                state, ok = '记录异常', False
+            elif '记录异常' in states:
+                state, ok = '记录异常', False
+            elif finished:
+                state, ok = '已结束', True
+            elif '数据超时' in states:
+                state, ok = '数据超时', False
+            elif '等待数据' in states or '等待写入' in states:
+                state, ok = '等待数据', None
+            else:
+                state, ok = '正在记录', True
+            message = f"目录：{path.parent}\n状态摘要年龄：{age:.1f}s\n错误：{data['error'] or ('记录进程已退出，未确认落盘完成' if dead else '无')}\n\n" + '\n\n'.join(details)
+            self.set('cone_recorder', state, message, ok)
+        except FileNotFoundError:
+            self.set('cone_recorder', '记录异常' if self.cone_recorder_error else '等待启动' if active else '未启动',
+                     self.cone_recorder_error or f'尚无记录状态：{path}；文件存在/预检查通过不代表正在记录',
+                     False if self.cone_recorder_error else None)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            self.set('cone_recorder', '记录异常', f'读取记录状态失败：{path}\n{exc}', False)
+
     def consume(self, line):
+        if line.startswith('[警告] 锥桶记录'):
+            self.cone_recorder_error = line
         match = re.search(r'GNSS：(-?\d+)（.*?），门控=(.*)', line)
         if match:
             gate = match.group(2)

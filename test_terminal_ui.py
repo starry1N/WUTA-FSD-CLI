@@ -157,3 +157,41 @@ def test_module_configuration_selector_keyboard_refresh_and_errors(tmp_path):
 
     with patch.object(manager, 'ROOT', tmp_path), patch.object(manager, 'RUNTIME', tmp_path):
         asyncio.run(scenario())
+
+
+def test_cone_record_details_and_component_log_are_visible(tmp_path):
+    import manager
+    import time
+    async def scenario():
+        instance = Manager([], color=False)
+        app = FsdApp(instance, telemetry=False)
+        try:
+            async with app.run_test(size=(110, 36)) as pilot:
+                await pilot.pause(.3)
+                run = tmp_path/'run'
+                folder = run/'perception/cones'; folder.mkdir(parents=True)
+                data = dict(state='closed', error='', process={}, updated_at=time.time(), streams={
+                    'fused': dict(topic='/perception/fused/cones', received=4, written=4, dropped=0, failed=0,
+                                  empty=1, last_receive_ns='123', last_write_ns='124', last_count=2,
+                                  file='fused_000001.jsonl', error='')})
+                (folder/'summary.json').write_text(json.dumps(data))
+                log = run/'fsd_modules/perception/cone_recorder.log'
+                log.parent.mkdir(parents=True); log.write_text('cone journal diagnostic')
+                instance.log_dir = str(run); instance.publish()
+                await pilot.pause(.4)
+                table = app.query_one('#check-table', DataTable)
+                table.focus()
+                table.move_cursor(row=len(manager.CHECKS) + list(instance.runtime_checks.rows).index('cone_recorder'))
+                await pilot.press('enter'); await pilot.pause(.2)
+                assert app.selected_check == 'rt:cone_recorder'
+                assert '写入=4' in app.content() and '融合 [已结束]' in app.content()
+                app.change_view('modules'); await pilot.pause(.2)
+                assert any(label.startswith('锥桶记录器 / ') for label, _ in app.components)
+                app.query_one('#component', Select).value = str(log)
+                await pilot.pause(.2)
+                assert 'cone journal diagnostic' in app.content()
+                await pilot.press('q')
+        finally:
+            instance.log.close()
+    with patch.object(manager, 'ROOT', tmp_path), patch.object(manager, 'RUNTIME', tmp_path):
+        asyncio.run(scenario())

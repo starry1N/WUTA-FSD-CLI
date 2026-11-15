@@ -263,3 +263,17 @@ def test_manager_replaces_legacy_mode_selection_hint(tmp_path):
             assert '由 VCU 选择模式，再按 RES GO' not in text
         finally:
             instance.log.close()
+
+
+def test_cone_journal_follows_existing_pending_archive(tmp_path):
+    run = RunLog.create(tmp_path)
+    journal = run.path / 'perception/cones/fused_000001.jsonl'
+    journal.write_text('{"count":0}\n')
+    assert run.data['paths']['perception/cones'] == 'perception/cones'
+    data = json.loads((run.path/'run.json').read_text())
+    data['mission'] = 'trackdrive'
+    write_json(run.path/'run.json', data)
+    destination = run.finish(0, 'test')
+    assert (destination/'perception/cones'/journal.name).read_text() == '{"count":0}\n'
+    bench = RunLog.create(tmp_path, mode='brake_bench')
+    assert not (bench.path/'perception').exists()

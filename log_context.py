@@ -83,8 +83,10 @@ class RunLog:
             folders.append('trajectory')
         if mode == 'simulation':
             folders.append('validation')
+        if mode in ('hardware', 'manual_record', 'sensor_only'):
+            folders.append('perception/cones')
         for folder in folders:
-            (path / folder).mkdir()
+            (path / folder).mkdir(parents=True)
         source = mission_source or (
             mode if mode in ('sensor_only', 'manual_record') else
             'cli' if mission else 'fallback_pending')
