@@ -28,7 +28,8 @@ STYLES = {'ok': '#a6e3a1', 'error': '#f38ba8', 'warn': '#f9e2af',
 CONFIG_LABELS = {'controller': '控制器', 'can': 'CAN接口', 'camera': '相机检测',
                  'adapter': '双目适配', 'lidar': '雷达检测', 'fusion': '检测融合',
                  'mapping': '锥桶建图', 'boundary': '边界检测', 'planning': '路径规划',
-                 'ekf': 'EKF定位', 'mission': '任务状态机'}
+                 'ekf': 'EKF定位', 'localization_manager': '定位管理',
+                 'mission': '任务状态机'}
 
 
 def summary(detail):
