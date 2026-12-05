@@ -120,8 +120,9 @@ def visualization(options):
 
 
 def build_artifacts(options):
-    paths = [ROOT / 'humble-chcnav-cgi_ros2pkg/install/setup.bash',
-             ROOT / 'WUTA-FSD/ros2_ws/install/setup.bash']
+    paths = [ROOT / 'WUTA-FSD/ros2_ws/install/setup.bash']
+    if 'brake-bench' not in options and 'no-ins' not in options:
+        paths.insert(0, ROOT / 'humble-chcnav-cgi_ros2pkg/install/setup.bash')
     if options.get('_rviz', 'no-rviz' not in options) and 'brake-bench' not in options:
         paths.append(ROOT / 'fsd-visualization-code/install/local_setup.bash')
     missing = [str(path) for path in paths if not path.is_file()]

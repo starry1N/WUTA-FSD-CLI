@@ -17,8 +17,8 @@ from gnss_status import gnss_description
 
 def message_summary(key, msg):
     if key == 'GNSS':
-        code = int(msg.stat[1])
-        return f'GNSS 状态码={code}（{gnss_description(code)}）；惯导原始数据在线，状态码不判设备自检失败'
+        code = int(msg.data)
+        return f'GNSS 状态码={code}（{gnss_description(code)}）；惯导状态数据在线，状态码不判设备自检失败'
     if key == '惯导':
         p, v = msg.pose.pose.position, msg.twist.twist.linear
         return f'位置(m) x={p.x:.3f} y={p.y:.3f} z={p.z:.3f}；速度(m/s) x={v.x:.3f} y={v.y:.3f}'
@@ -137,7 +137,7 @@ class Telemetry:
                        for arg in arguments if arg.startswith('--')}
             settings = configuration(options)
             deployment = settings['deployment']
-            raw_topic = settings['parameters']['mission'].get('ins_heartbeat_topic', '/chcnav/devpvt')
+            raw_topic = settings['parameters']['mission'].get('ins_heartbeat_topic', '/chcnav/gnss_status')
             topics = [
                 ('任务', '/system/mission_state', 'wuta_msgs/msg/MissionState'),
                 ('设备自检', '/system/devices_inspection', 'wuta_msgs/msg/DevicesInspection'),
@@ -146,7 +146,7 @@ class Telemetry:
                 ('急停广播', '/system/emergency', 'std_msgs/msg/Bool'),
                 ('控制请求', '/control/command', 'autoware_msgs/msg/Command'),
                 ('惯导', deployment.get('ins_topic', '/chcnav/odometry'), 'nav_msgs/msg/Odometry'),
-                ('GNSS', raw_topic, 'msg_interfaces/msg/Hcinspvatzcb'),
+                ('GNSS', raw_topic, 'std_msgs/msg/UInt8'),
                 ('雷达', deployment.get('lidar_topic', '/rslidar_points'), 'sensor_msgs/msg/PointCloud2'),
                 ('相机', deployment.get('image_topic', '/zed/zed_node/rgb/image_rect_color'), 'sensor_msgs/msg/Image'),
                 ('融合', deployment.get('fusion_topic', '/perception/fused/cones'), 'wuta_msgs/msg/ConeArray'),
